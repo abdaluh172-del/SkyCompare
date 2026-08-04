@@ -1,0 +1,248 @@
+// ============================================================
+//  Smart Travel Platform — Database Schema (PostgreSQL)
+//  Designed for extensibility: flights now; hotels, cars,
+//  insurance, esim, loyalty, etc. can be added without a rebuild.
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ------------------------- ENUMS ---------------------------
+
+enum UserRole {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum CabinClass {
+  ECONOMY
+  PREMIUM_ECONOMY
+  BUSINESS
+  FIRST
+}
+
+enum NotificationType {
+  PRICE_ALERT
+  SYSTEM
+  BOOKING
+  PROMOTION
+}
+
+enum PriceAlertStatus {
+  ACTIVE
+  TRIGGERED
+  PAUSED
+  EXPIRED
+}
+
+enum ProviderType {
+  FLIGHT
+  HOTEL // reserved for future modules
+  CAR
+  INSURANCE
+  ESIM
+  ACTIVITY
+}
+
+enum LogLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+  FATAL
+}
+
+// ------------------------- USERS ---------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  fullName     String?
+  phone        String?
+  role         UserRole @default(USER)
+  locale       String   @default("ar") // "ar" | "en"
+  isActive     Boolean  @default(true)
+  emailVerified Boolean @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  refreshTokens  RefreshToken[]
+  favorites      Favorite[]
+  searchHistory  SearchHistory[]
+  priceAlerts    PriceAlert[]
+  notifications  Notification[]
+  loyaltyAccount LoyaltyAccount?
+
+  @@index([email])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ------------------ REFERENCE DATA -------------------------
+
+model Airport {
+  iata    String  @id // e.g. "RUH"
+  icao    String?
+  name    String
+  city    String
+  country String
+  lat     Float?
+  lng     Float?
+
+  @@index([city])
+}
+
+model Airline {
+  iata    String  @id // e.g. "SV"
+  name    String
+  logoUrl String?
+  country String?
+}
+
+// ------------------ FLIGHT DOMAIN --------------------------
+// Search history stores the query. Live offers are fetched
+// from providers and cached in Redis (not persisted long-term).
+
+model SearchHistory {
+  id             String     @id @default(cuid())
+  userId         String?
+  originIata     String
+  destinationIata String
+  departDate     DateTime
+  returnDate     DateTime?
+  passengers     Int        @default(1)
+  cabinClass     CabinClass @default(ECONOMY)
+  createdAt      DateTime   @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([originIata, destinationIata])
+}
+
+model Favorite {
+  id          String   @id @default(cuid())
+  userId      String
+  // Snapshot of the offer so it survives cache expiry:
+  offerData   Json     // full normalized flight offer
+  originIata  String
+  destinationIata String
+  price       Decimal  @db.Decimal(10, 2)
+  currency    String   @default("SAR")
+  airlineIata String?
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PriceAlert {
+  id              String           @id @default(cuid())
+  userId          String
+  originIata      String
+  destinationIata String
+  departDate      DateTime?
+  returnDate      DateTime?
+  cabinClass      CabinClass       @default(ECONOMY)
+  targetPrice     Decimal          @db.Decimal(10, 2)
+  currency        String           @default("SAR")
+  status          PriceAlertStatus @default(ACTIVE)
+  lastCheckedAt   DateTime?
+  lastSeenPrice   Decimal?         @db.Decimal(10, 2)
+  triggeredAt     DateTime?
+  expiresAt       DateTime?
+  createdAt       DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String
+  data      Json?
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+}
+
+// ------------------ PROVIDERS (admin) ----------------------
+// Flight data providers / airline APIs configured by admins.
+
+model Provider {
+  id        String       @id @default(cuid())
+  name      String       @unique // e.g. "amadeus", "duffel"
+  type      ProviderType @default(FLIGHT)
+  isEnabled Boolean      @default(true)
+  priority  Int          @default(100) // lower = queried first / preferred
+  config    Json?        // credentials handled via secrets, not stored raw
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+}
+
+// ------------------ LOYALTY (future-ready) -----------------
+
+model LoyaltyAccount {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  points    Int      @default(0)
+  tier      String   @default("BRONZE")
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ------------------ SYSTEM / OPS ---------------------------
+
+model SystemLog {
+  id        String   @id @default(cuid())
+  level     LogLevel
+  context   String?
+  message   String
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  @@index([level, createdAt])
+}
+
+model AdSlot {
+  id        String   @id @default(cuid())
+  name      String
+  placement String // e.g. "results_top", "home_banner"
+  imageUrl  String?
+  linkUrl   String?
+  isActive  Boolean  @default(true)
+  startsAt  DateTime?
+  endsAt    DateTime?
+  createdAt DateTime @default(now())
+}

@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  build-and-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package
+        run: npm run build:shared
+
+      - name: Generate Prisma client
+        run: npm run db:generate
+
+      - name: Typecheck (shared + backend)
+        run: npm run typecheck
+
+      - name: Build backend
+        run: npm run build -w @skycompare/backend
+
+      - name: Typecheck web
+        run: npm run typecheck -w @skycompare/frontend-web
+
+      - name: Typecheck admin
+        run: npm run typecheck -w @skycompare/admin-panel

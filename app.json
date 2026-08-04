@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "SkyCompare",
+    "slug": "skycompare",
+    "scheme": "skycompare",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": { "supportsTablet": true, "bundleIdentifier": "com.skycompare.app" },
+    "android": { "package": "com.skycompare.app" },
+    "plugins": ["expo-router"]
+  }
+}
